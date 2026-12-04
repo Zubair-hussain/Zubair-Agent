@@ -4,6 +4,7 @@ import config from "../config.js";
 import { KB } from "../knowledge/kb.js";
 import { analyze } from "./intentEngine.js";
 import { buildResponse } from "./responseBuilder.js";
+import { auditReply } from "./audit.js";
 import { searchWeb, formatSearchResults } from "../handlers/searchHandler.js";
 
 const handoffReply = (online) =>
@@ -18,14 +19,25 @@ const unknownReply = (ranked) => {
 
 /**
  * @param {string} message          already-sanitised visitor text
- * @param {{ lastIntent?: string, adminOnline?: boolean }} context
- * @returns {Promise<{ intent: string, reply: string, handoff: boolean }>}
+ * @param {{ lastIntent?: string, adminOnline?: boolean, context?: string, auditUrl?: string }} context
+ *        context "audit" is sent only by the Sightline site's widget
+ * @returns {Promise<{ intent: string, reply: string, handoff: boolean, auditUrl?: string }>}
  */
 export const generateReply = async (message, context = {}) => {
   const { intent } = analyze(message, context);
 
   if (intent === "handoff") {
     return { intent, reply: handoffReply(Boolean(context.adminOnline)), handoff: true };
+  }
+
+  // The website-audit chat (sightaud.com). Nothing else ever takes this branch.
+  if (context.context === "audit") {
+    const { reply, auditUrl } = auditReply(message, {
+      intent,
+      adminOnline: context.adminOnline,
+      auditUrl: context.auditUrl,
+    });
+    return { intent: "audit", reply, handoff: false, ...(auditUrl ? { auditUrl } : {}) };
   }
 
   if (intent === "error_search") {
