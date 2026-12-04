@@ -77,8 +77,39 @@ Then add your site to `ALLOWED_ORIGINS` (see [Deploy](#-deploy-free-on-vercel)).
 | `data-title` | header title | `Hi there 👋` |
 | `data-avatar` | https URL of your photo | your initial |
 | `data-quick` | quick replies separated by `\|` | `What do you offer?\|Pricing\|Book a call` |
+| `data-context` | `audit` or `general`. `audit` is for a website-audit tool: see [Audit mode](#audit-mode-the-sightline-site). Automatic on sightaud.com only | `general` |
+| `data-greeting` | your own first message | built-in greeting for the page type |
+| `data-sw` | path of `chat-sw.js` on **your** site, e.g. `/chat-sw.js` (see below) | off |
 
 Works with plain HTML, WordPress, Shopify, Webflow, Next.js, React, Vue… anything that can hold a `<script>` tag.
+
+### Audit mode (the Sightline site)
+
+The widget on [sightaud.com](https://sightaud.com), the site of the free website-audit tool Sightline, runs in **audit mode**. It is switched on automatically for `sightaud.com`, or explicitly with `data-context="audit"`:
+
+```html
+<script src="https://YOUR-AGENT.vercel.app/widget/widget.js"
+        data-context="audit" data-name="Zubair" defer></script>
+```
+
+- It opens with **"Hi! How can we audit your website?"**, with quick replies *Audit my website*, *What does it check?*, *Is it free?* and *Download the app*.
+- It answers questions about the tool from Sightline's own README: what it checks, that it is free and open source with no account, how the web version differs from the desktop app, CLI and CI use, the MCP server, reports and the secrets scanner. It states no price or turnaround it does not know; for anything else it offers to bring Zubair in.
+- When a visitor types a site address (`https://www.example.com/shop` becomes `example.com`), the AI points them to the free web audit and the inbox gets an **audit** tag and a push notification titled *Audit request: example.com*. The address is only displayed, never fetched by the server.
+- The links and product name can be changed with `AUDIT_APP_URL`, `AUDIT_HOME_URL`, `AUDIT_REPO_URL` and `AUDIT_PRODUCT_NAME`.
+
+**Audit mode is never on anywhere else.** The portfolio and every other site keep the normal greeting and answers, even if a page address contains the word "audit". A test checks this.
+
+### Reply notifications for visitors
+
+After a visitor sends a message and you're not online, the widget asks **"Zubair will reply soon. Allow notifications?"**
+
+- **Always works:** while the site is open (even in a background tab) the visitor gets a browser notification when you reply.
+- **Even after they leave the page:** copy [`src/widget/chat-sw.js`](src/widget/chat-sw.js) to the root of **your own** website and add `data-sw="/chat-sw.js"`. (Browsers only allow a service worker on the site it serves, so it can't be loaded from the chat server.) This needs `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` on the server, the same ones used for your own inbox alerts.
+- Visitors who decline are asked for an email instead. At most 3 devices are remembered per conversation, and only real browser push services are accepted as endpoints.
+
+### Staying signed in to the inbox
+
+The inbox keeps you signed in for **30 days** on each device and renews itself while you use it, so you don't retype the password. The session is an `HttpOnly`, `Secure`, `SameSite=Strict` cookie, deliberately **not** `localStorage`: any script that ever ran on the page could read `localStorage`, but it can never read this cookie. Changing `ADMIN_PASSWORD_HASH` or `JWT_SECRET` signs every device out at once.
 
 ---
 
@@ -124,6 +155,7 @@ npm run hash-password        # hidden prompt → prints ADMIN_PASSWORD_HASH
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | push notifications |
 | `ALLOWED_ORIGINS` | your website origins, comma-separated, e.g. `https://example.com` |
 | `REPLY_TIME_LABEL` | shown while you're away (default `within 1 hour`) |
+| `OPERATOR_NAME` | your first name in visitor notifications (default `Zubair`) |
 | `EMAIL_USER` / `EMAIL_PASS` / `EMAIL_TO` | optional email alerts (Gmail app password) |
 | `SERP_API_KEY` | optional live web search for tech questions |
 

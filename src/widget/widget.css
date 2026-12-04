@@ -171,6 +171,7 @@
 .zcw-card form { display: flex; gap: 6px; }
 .zcw-card input { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--zcw-line); background: var(--zcw-bg); color: var(--zcw-text); }
 .zcw-card .zcw-save { padding: 8px 12px; border-radius: 8px; background: var(--zcw-primary) !important; color: var(--zcw-on-primary) !important; font-weight: 600; font-size: 13px; }
+.zcw-btns { display: flex; align-items: center; gap: 12px; }
 .zcw-card .zcw-skip { margin-top: 6px; font-size: 12px; color: var(--zcw-muted) !important; text-decoration: underline; }
 .zcw-err { color: #dc2626 !important; }
 

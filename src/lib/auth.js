@@ -73,7 +73,7 @@ const verify = (token, audience) => {
 };
 
 export const signAdminToken = () =>
-  sign({ sub: config.admin.username, pwv: passwordVersion() }, "admin", `${config.admin.sessionHours}h`);
+  sign({ sub: config.admin.username, pwv: passwordVersion() }, "admin", `${config.admin.sessionDays}d`);
 
 export const verifyAdminToken = (token) => {
   if (!config.admin.enabled) return null;
@@ -108,7 +108,7 @@ const cookieOptions = () => ({
 export const setAdminCookie = (res, token) =>
   res.cookie(config.admin.cookieName, token, {
     ...cookieOptions(),
-    maxAge: config.admin.sessionHours * 60 * 60 * 1000,
+    maxAge: config.admin.sessionDays * 24 * 60 * 60 * 1000,
   });
 
 export const clearAdminCookie = (res) => res.clearCookie(config.admin.cookieName, cookieOptions());
@@ -118,6 +118,9 @@ export const requireAdmin = (req, res, next) => {
   const payload = verifyAdminToken(readCookie(req, config.admin.cookieName));
   if (!payload) return res.status(401).json({ success: false, error: "Not authenticated." });
   req.admin = payload;
+  // Sliding session: hand out a fresh 30-day cookie once the current one is a day old.
+  const ageSeconds = Math.floor(Date.now() / 1000) - Number(payload.iat || 0);
+  if (ageSeconds > config.admin.renewAfterHours * 3600) setAdminCookie(res, signAdminToken());
   next();
 };
 

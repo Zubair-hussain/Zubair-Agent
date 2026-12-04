@@ -9,7 +9,7 @@ import {
 } from "../controllers/index.js";
 import {
   agentHandler, identifyHandler, pollMessagesHandler, sendMessageHandler,
-  startConversationHandler, statusHandler, typingHandler,
+  startConversationHandler, statusHandler, typingHandler, visitorPushSubscribeHandler,
 } from "../controllers/liveController.js";
 import {
   adminTypingHandler, deleteHandler, listHandler, loginHandler, logoutHandler, meHandler,
@@ -96,6 +96,12 @@ router.post(
 );
 router.post("/live/identify", requireVisitor, rateLimit("live-identify", 6, HOUR, byConversation), identifyHandler);
 router.post("/live/agent", requireVisitor, rateLimit("live-agent", 20, HOUR, byConversation), agentHandler);
+router.post(
+  "/live/push/subscribe",
+  requireVisitor,
+  rateLimit("live-push", 10, HOUR, byConversation),
+  visitorPushSubscribeHandler
+);
 router.post("/live/typing", requireVisitor, rateLimit("live-typing", 30, MINUTE, byConversation), typingHandler);
 
 // Stateless AI + utilities

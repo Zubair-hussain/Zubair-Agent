@@ -2,6 +2,7 @@
 //   npm test
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 
 process.env.NODE_ENV = "test";
@@ -260,6 +261,164 @@ test("security headers are present", async () => {
   assert.match(res.headers.get("content-security-policy"), /script-src 'self'/);
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
   assert.equal(res.headers.get("x-powered-by"), null);
+});
+
+test("audit site (sightaud.com): audit greeting, Sightline answers, address capture, inbox flag", async () => {
+  const site = { Origin: "https://zubairhussain.xyz" };
+  const send = (auth, text) => call("/api/live/messages", { method: "POST", body: { text }, headers: auth });
+
+  // Opened with context "audit", a plain "hi" gets the audit greeting.
+  const start = await call("/api/live/conversations", {
+    method: "POST", body: { text: "hi", context: "audit", page: "/" }, headers: site,
+  });
+  assert.equal(start.res.status, 201);
+  assert.match(start.data.messages[1].text, /How can we audit your website/);
+  const auth = { ...site, Authorization: `Bearer ${start.data.token}` };
+
+  // It answers questions about the audit tool, using facts from its README.
+  const free = (await send(auth, "is it free?")).data.messages[1].text;
+  assert.match(free, /free/);
+  assert.match(free, /no account/);
+  assert.match(free, /sightaud\.com\/app/);
+  assert.match((await send(auth, "can I download it for mac?")).data.messages[1].text, /macOS 11/);
+  assert.match((await send(auth, "check my core web vitals")).data.messages[1].text, /desktop app/);
+  assert.match((await send(auth, "does it run in CI pipelines?")).data.messages[1].text, /--fail-under/);
+  assert.match((await send(auth, "what do you offer?")).data.messages[1].text, /free, open-source/);
+  assert.match((await send(auth, "Which audits does it run?")).data.messages[1].text, /free, open-source/);
+  const bug = (await send(auth, "I found a bug")).data.messages[1].text;
+  assert.match(bug, /Sorry about that/);
+  assert.match(bug, /github\.com\/Zubair-hussain\/Sightline\/issues/);
+
+  // A pasted address is captured as a bare host and sent to Zubair, and the AI keeps helping.
+  const sent = await send(auth, "please check https://www.Example.com/shop?x=1 it is slow");
+  assert.match(sent.data.messages[1].text, /\*\*example\.com\*\*/);
+  assert.match(sent.data.messages[1].text, /sightaud\.com\/app/);
+  assert.equal(sent.data.aiActive, true);
+
+  // Once the address is known, an unrelated follow-up is acknowledged for Zubair.
+  const follow = await send(auth, "ok sounds good");
+  assert.match(follow.data.messages[1].text, /Noted, thanks.*example\.com/s);
+
+  // An email address is not a website.
+  const email = await send(auth, "my email is jane@gmail.com");
+  assert.doesNotMatch(email.data.messages[1].text, /Got it:/);
+
+  // "talk to Zubair" still works on the audit site.
+  const human = await send(auth, "talk to Zubair please");
+  assert.equal(human.data.handoff, true);
+
+  // Unknown context values are dropped rather than stored.
+  const odd = await call("/api/live/conversations", { method: "POST", body: { text: "hello", context: "<script>" }, headers: site });
+  assert.equal(odd.res.status, 201);
+
+  const session = await login();
+  const adminHeaders = { Cookie: cookieOf(session.res), ...sameOrigin() };
+  const list = await call("/api/admin/conversations", { headers: adminHeaders });
+  const row = list.data.conversations.find((c) => c.id === start.data.conversationId);
+  assert.equal(row.context, "audit");
+  assert.equal(row.auditUrl, "example.com");
+  assert.equal(row.handoff, true);
+  assert.equal(list.data.conversations.find((c) => c.id === odd.data.conversationId).context, "");
+});
+
+test("the portfolio and every non-audit site are completely unaffected by audit mode", async () => {
+  const site = { Origin: "https://zubairhussain.xyz" };
+  const auditWords = /Sightline|sightaud|How can we audit/i;
+
+  // No context (the portfolio): greeting and answers are the original ones.
+  const hi = await call("/api/live/conversations", { method: "POST", body: { text: "hi", page: "/blogs/website-audit-guide" }, headers: site });
+  assert.doesNotMatch(hi.data.messages[1].text, auditWords);
+  const auth = { ...site, Authorization: `Bearer ${hi.data.token}` };
+
+  // Asking about audits or pasting a site on the portfolio does not trigger audit mode.
+  for (const text of ["can you audit my website?", "audit https://example.com please", "what do you offer?"]) {
+    const r = await call("/api/live/messages", { method: "POST", body: { text }, headers: auth });
+    assert.doesNotMatch(r.data.messages[1].text, auditWords, text);
+  }
+
+  // An explicit "general" context behaves the same way.
+  const general = await call("/api/live/conversations", { method: "POST", body: { text: "hello", context: "general" }, headers: site });
+  assert.doesNotMatch(general.data.messages[1].text, auditWords);
+
+  const session = await login();
+  const list = await call("/api/admin/conversations", { headers: { Cookie: cookieOf(session.res), ...sameOrigin() } });
+  const row = list.data.conversations.find((c) => c.id === hi.data.conversationId);
+  assert.equal(row.auditUrl, "");
+  assert.equal(row.context, "");
+});
+
+test("admin session lasts 30 days and renews itself, without localStorage", async () => {
+  const session = await login();
+  const setCookie = session.res.headers.get("set-cookie");
+  const maxAge = Number(setCookie.match(/Max-Age=(\d+)/i)[1]);
+  assert.equal(maxAge, 30 * 24 * 60 * 60);
+  assert.match(setCookie, /HttpOnly/);
+
+  // A fresh session is not re-issued on every request...
+  const fresh = await call("/api/admin/me", { headers: { Cookie: cookieOf(session.res), ...sameOrigin() } });
+  assert.equal(fresh.res.headers.get("set-cookie"), null);
+
+  // ...but one that is 2 days old is replaced by a new 30-day cookie.
+  const pwv = crypto.createHash("sha256").update(config.admin.passwordHash).digest("hex").slice(0, 16);
+  const old = jwt.sign(
+    { sub: "zubairhussain", pwv, iat: Math.floor(Date.now() / 1000) - 2 * 86400 },
+    config.jwt.secret,
+    { audience: "admin", issuer: "zubair-agent", expiresIn: "30d" }
+  );
+  const renewed = await call("/api/admin/me", {
+    headers: { Cookie: `${config.admin.cookieName}=${old}`, ...sameOrigin() },
+  });
+  assert.equal(renewed.res.status, 200);
+  assert.match(renewed.res.headers.get("set-cookie") || "", new RegExp(`${config.admin.cookieName}=.+Max-Age=${30 * 86400}`, "i"));
+
+  // A session older than 30 days is rejected.
+  const expired = jwt.sign(
+    { sub: "zubairhussain", pwv, iat: Math.floor(Date.now() / 1000) - 31 * 86400 },
+    config.jwt.secret,
+    { audience: "admin", issuer: "zubair-agent", expiresIn: "30d" }
+  );
+  assert.equal((await call("/api/admin/me", { headers: { Cookie: `${config.admin.cookieName}=${expired}`, ...sameOrigin() } })).res.status, 401);
+});
+
+test("visitors can ask to be notified when Zubair replies", async () => {
+  const { store } = await import("../src/lib/store.js");
+  const site = { Origin: "https://zubairhussain.xyz" };
+  const start = await call("/api/live/conversations", { method: "POST", body: { text: "hello" }, headers: site });
+  const auth = { ...site, Authorization: `Bearer ${start.data.token}` };
+  const id = start.data.conversationId;
+  const sub = (n, endpoint = `https://fcm.googleapis.com/fcm/send/device-${n}`) => ({
+    subscription: { endpoint, keys: { p256dh: "BKey" + n, auth: "auth" + n } },
+  });
+
+  // Push is not configured in the test environment: signup is refused politely.
+  assert.equal((await call("/api/live/push/subscribe", { method: "POST", body: sub(1), headers: auth })).res.status, 503);
+  assert.equal((await call("/api/live/status", { headers: site })).data.push.enabled, false);
+
+  config.push.enabled = true;
+  try {
+    // Needs a visitor token.
+    assert.equal((await call("/api/live/push/subscribe", { method: "POST", body: sub(1), headers: site })).res.status, 401);
+
+    // Only real browser push services are accepted (no server-side requests to arbitrary URLs).
+    for (const endpoint of ["https://169.254.169.254/latest", "http://fcm.googleapis.com/x", "https://evil.example/push", "javascript:alert(1)"]) {
+      assert.equal((await call("/api/live/push/subscribe", { method: "POST", body: sub(1, endpoint), headers: auth })).res.status, 400, endpoint);
+    }
+
+    // A real-looking subscription is stored; at most 3 devices per conversation are kept.
+    for (let n = 1; n <= 4; n++) {
+      assert.equal((await call("/api/live/push/subscribe", { method: "POST", body: sub(n), headers: auth })).res.status, 201);
+    }
+    assert.equal(await store.hlen(`vpush:${id}`), 3);
+  } finally {
+    config.push.enabled = false; // never send real pushes from tests
+  }
+
+  // Zubair's reply still works (and sends nothing) when push is off.
+  const session = await login();
+  const reply = await call(`/api/admin/conversations/${id}/messages`, {
+    method: "POST", body: { text: "Hi, Zubair here" }, headers: { Cookie: cookieOf(session.res), ...sameOrigin() },
+  });
+  assert.equal(reply.res.status, 201);
 });
 
 test("SEO: robots, sitemap, noindex on private routes, demo meta", async () => {

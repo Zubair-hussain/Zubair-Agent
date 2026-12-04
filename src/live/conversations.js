@@ -45,7 +45,7 @@ const saveConversation = async (meta) => {
   return meta;
 };
 
-export const createConversation = async ({ page }) => {
+export const createConversation = async ({ page, context }) => {
   const now = Date.now();
   const meta = {
     id: crypto.randomUUID(),
@@ -54,6 +54,8 @@ export const createConversation = async ({ page }) => {
     name: "",
     email: "",
     page: page || "",
+    context: context || "", // "audit" when opened on a site-audit page
+    auditUrl: "", // website address the visitor wants audited
     preview: "",
     lastAuthor: "",
     unread: 0, // visitor messages Zubair has not opened yet

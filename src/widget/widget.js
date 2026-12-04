@@ -16,6 +16,13 @@
  *   data-title     header title             (default "Hi there 👋")
  *   data-avatar    https URL of the operator's photo
  *   data-quick     quick replies, separated by "|"
+ *   data-context   audit | general. "audit" is for a website-audit tool: it opens with
+ *                  "How can we audit your website?" and answers questions about the tool.
+ *                  Automatic on sightaud.com; every other site stays "general" unless
+ *                  you set it.
+ *   data-greeting  your own first message (replaces the default for the page type)
+ *   data-sw        path of chat-sw.js on YOUR site (e.g. "/chat-sw.js"). Lets visitors get
+ *                  "Zubair replied" notifications even after they leave the page.
  *
  * Security: every message is rendered with textContent (never innerHTML),
  * links are limited to http(s)/mailto, and no cookies are used.
@@ -32,7 +39,15 @@
   var STORE = "zcw:" + API;
   var NAME = (cfg.name || "Zubair").slice(0, 40);
   var FULLNAME = (cfg.fullname || NAME).slice(0, 60);
-  var QUICK = (cfg.quick || "What do you offer?|Pricing|Book a call").split("|").map(function (q) { return q.trim().slice(0, 40); }).filter(Boolean).slice(0, 5);
+  var CONTEXT = (function () {
+    var c = String(cfg.context || "").toLowerCase();
+    if (c === "audit" || c === "general") return c;
+    return /(^|\.)sightaud\.com$/i.test(location.hostname) ? "audit" : "general";
+  })();
+  var DEFAULT_QUICK = CONTEXT === "audit"
+    ? "Audit my website|What does it check?|Is it free?|Download the app"
+    : "What do you offer?|Pricing|Book a call";
+  var QUICK = (cfg.quick || DEFAULT_QUICK).split("|").map(function (q) { return q.trim().slice(0, 40); }).filter(Boolean).slice(0, 5);
   var COLORS = ["blue", "indigo", "violet", "pink", "crimson", "orange", "amber", "emerald", "teal", "slate", "black"];
 
   // ── Icons (static, trusted strings) ─────────────────────────────────────
@@ -108,7 +123,10 @@
       body: body !== undefined ? JSON.stringify(body) : undefined
     }).then(function (r) {
       return (r.status === 204 ? Promise.resolve({}) : r.json().catch(function () { return {}; }))
-        .then(function (d) { return { ok: r.ok, status: r.status, data: d }; });
+        .then(function (d) {
+          if (d && d.push && d.push.enabled && typeof d.push.publicKey === "string") pushKey = d.push.publicKey;
+          return { ok: r.ok, status: r.status, data: d };
+        });
     });
   }
 
@@ -171,8 +189,12 @@
   root.appendChild(panel); root.appendChild(launcher);
 
   // ── State & rendering ───────────────────────────────────────────────────
-  var messages = [{ author: "ai", text: "Hi! 👋 I'm the AI assistant. Ask me anything — or tap \"Talk to " + NAME + "\" and " + NAME + " will join this chat.", at: Date.now(), welcome: true }];
-  var open = false, sending = false, typing = false, unread = 0, status = null, askEmail = false;
+  var GREETING = String(cfg.greeting || "").slice(0, 300) || (CONTEXT === "audit"
+    ? "Hi! 👋 How can we audit your website? Paste your site address and I'll point you to the free audit, or tell me what you'd like checked: SEO, speed, security, accessibility or broken links."
+    : "Hi! 👋 I'm the AI assistant. Ask me anything — or tap \"Talk to " + NAME + "\" and " + NAME + " will join this chat.");
+  var messages = [{ author: "ai", text: GREETING, at: Date.now(), welcome: true }];
+  var open = false, sending = false, typing = false, unread = 0, status = null, askEmail = false, askNotify = false;
+  var pushKey = "", pushTried = false;
   var agent = load().agent === "zubair" ? "zubair" : "ai";
 
   function lastActive() {
@@ -187,7 +209,7 @@
     humanBtn.setAttribute("aria-selected", String(human));
     who.textContent = human ? "Chatting with " + FULLNAME : "Chatting with the AI assistant";
     subText.textContent = human ? lastActive() : "Instant answers · tap " + NAME + "'s photo to talk to " + NAME;
-    input.placeholder = human ? "Message " + NAME + "…" : "Ask the AI anything…";
+    input.placeholder = human ? "Message " + NAME + "…" : CONTEXT === "audit" ? "Type your website address…" : "Ask the AI anything…";
   }
 
   /** Switch who the visitor is talking to. */
@@ -256,9 +278,85 @@
       var dots = h("span", "zcw-typing"); dots.appendChild(h("i")); dots.appendChild(h("i")); dots.appendChild(h("i"));
       tb.appendChild(dots); tr.appendChild(tb); body.appendChild(tr);
     }
-    if (askEmail && token && !(status && status.online)) body.appendChild(emailCard());
+    var away = token && !(status && status.online);
+    if (away && askNotify) body.appendChild(notifyCard());
+    else if (away && askEmail) body.appendChild(emailCard());
     quick.hidden = messages.some(function (m) { return m.author === "visitor"; }) || sending;
     body.scrollTop = body.scrollHeight;
+  }
+
+  // ── Reply notifications ─────────────────────────────────────────────────
+  var CAN_NOTIFY = "Notification" in window;
+  function notifyPermission() { return CAN_NOTIFY ? Notification.permission : "unsupported"; }
+
+  function keyBytes(b64) {
+    var pad = "=".repeat((4 - (b64.length % 4)) % 4);
+    var raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  // Optional: with data-sw the visitor is notified even after leaving the page.
+  function subscribePush() {
+    if (!cfg.sw || !token || !pushKey || pushTried || notifyPermission() !== "granted") return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    var swUrl;
+    try { swUrl = new URL(cfg.sw, location.href); } catch (e) { return; }
+    if (swUrl.origin !== location.origin) return; // a service worker must come from this site
+    pushTried = true;
+    navigator.serviceWorker.register(swUrl.href)
+      .then(function () { return navigator.serviceWorker.ready; })
+      .then(function (reg) {
+        return reg.pushManager.getSubscription().then(function (existing) {
+          return existing || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(pushKey) });
+        });
+      })
+      .then(function (sub) { return api("/push/subscribe", "POST", { subscription: sub.toJSON() }); })
+      .catch(function () { /* in-page alerts still work */ });
+  }
+
+  function enableNotifications() {
+    return new Promise(function (resolve) {
+      try {
+        var r = Notification.requestPermission(resolve); // old Safari uses the callback
+        if (r && r.then) r.then(resolve);
+      } catch (e) { resolve("denied"); }
+    }).then(function (perm) { if (perm === "granted") subscribePush(); return perm; });
+  }
+
+  // Shown on this page while the chat is closed or the tab is in the background.
+  function showReplyNotification(text) {
+    if (notifyPermission() !== "granted") return;
+    try {
+      var n = new Notification(NAME + " replied", { body: String(text).slice(0, 160), tag: "zubair-chat-reply" });
+      n.onclick = function () { window.focus(); toggle(true); n.close(); };
+    } catch (e) { /* some mobile browsers only allow service-worker notifications */ }
+  }
+
+  function afterNotifyChoice() {
+    askNotify = false;
+    var s = load();
+    // Visitors who allowed notifications don't need the email fallback.
+    askEmail = !s.identified && !s.emailDismissed && notifyPermission() !== "granted";
+  }
+
+  function notifyCard() {
+    var c = h("div", "zcw-card");
+    c.appendChild(h("b", "", NAME + " will reply soon"));
+    c.appendChild(h("p", "", "Allow notifications and we'll alert you the moment " + NAME + " replies, even if you switch tabs."));
+    var row = h("div", "zcw-btns");
+    var allow = h("button", "zcw-save", "Notify me"); allow.type = "button";
+    var skip = h("button", "zcw-skip", "No thanks"); skip.type = "button";
+    row.appendChild(allow); row.appendChild(skip); c.appendChild(row);
+    allow.onclick = function () {
+      enableNotifications().then(function (perm) {
+        if (perm !== "granted") save({ notifyDismissed: true });
+        afterNotifyChoice(); render();
+      });
+    };
+    skip.onclick = function () { save({ notifyDismissed: true }); afterNotifyChoice(); render(); };
+    return c;
   }
 
   function emailCard() {
@@ -294,16 +392,19 @@
       unread += fresh.filter(function (m) { return m.author !== "visitor"; }).length;
       badge.textContent = unread > 9 ? "9+" : String(unread); badge.hidden = !unread;
     }
+    var human = fresh.filter(function (m) { return m.author === "zubair"; });
+    if (countUnread && human.length && (document.hidden || !open)) showReplyNotification(human[human.length - 1].text);
   }
 
   function poll() {
-    if (!token || document.hidden) return;
+    if (!token || (document.hidden && notifyPermission() !== "granted")) return;
     api("/messages?after=" + lastId).then(function (r) {
       if (r.status === 401 || r.status === 404) { token = null; lastId = 0; save(null); return; }
       if (!r.ok) return;
       absorb(r.data.messages, true);
       setStatus(r.data.status);
       typing = !!r.data.typing;
+      subscribePush();
       render();
     }).catch(function () { /* offline */ });
   }
@@ -316,7 +417,7 @@
     sending = true; render();
     var req = token
       ? api("/messages", "POST", { text: text, agent: agent })
-      : api("/conversations", "POST", { text: text, agent: agent, page: location.pathname.slice(0, 200) });
+      : api("/conversations", "POST", { text: text, agent: agent, context: CONTEXT, page: location.pathname.slice(0, 200) });
     req.then(function (r) {
       if (token && (r.status === 401 || r.status === 404)) { token = null; lastId = 0; save(null); sending = false; messages.pop(); return send(text); }
       if (r.status === 429) messages = messages.filter(function (m) { return !m.pending; }).concat([{ author: "ai", text: "You're sending messages quickly — please wait a moment.", at: Date.now() }]);
@@ -327,7 +428,9 @@
       // The visitor asked the AI for a human: hand straight over to Zubair.
       if (r.data.handoff) switchTo("zubair", { serverDone: true, force: agent !== "zubair" });
       var s = load();
-      if (!s.identified && !s.emailDismissed) askEmail = true;
+      if (CAN_NOTIFY && Notification.permission === "default" && !s.notifyDismissed) askNotify = true;
+      else if (!s.identified && !s.emailDismissed && notifyPermission() !== "granted") askEmail = true;
+      subscribePush();
     }).catch(function () {
       messages = messages.map(function (m) { return Object.assign({}, m, { pending: false }); });
       messages.push({ author: "ai", text: "Couldn't reach the server. Please try again in a moment.", at: Date.now() });

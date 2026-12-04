@@ -33,7 +33,12 @@ export const config = {
     passwordHash,
     // Login only works when BOTH a strong signing secret and a password hash exist.
     enabled: jwtSecret.length >= 32 && passwordHash.startsWith("scrypt$"),
-    sessionHours: 12,
+    // Stay signed in for 30 days on this device. The session cookie is HttpOnly,
+    // so page scripts (and therefore XSS) can never read it, unlike localStorage.
+    // It is re-issued whenever it is older than renewAfterHours, so regular use
+    // keeps it alive and an unused device signs out after 30 days.
+    sessionDays: 30,
+    renewAfterHours: 24,
     cookieName: isProd ? "__Host-zh_admin" : "zh_admin",
   },
 
@@ -67,8 +72,18 @@ export const config = {
 
   serpApiKey: env.SERP_API_KEY || "",
 
+  // Only used when the chat widget says it is open on an audit site (data-context="audit"),
+  // which is the Sightline website. The portfolio and every other site never see these.
+  audit: {
+    productName: (env.AUDIT_PRODUCT_NAME || "Sightline").slice(0, 40),
+    appUrl: env.AUDIT_APP_URL || "https://sightaud.com/app",
+    homeUrl: env.AUDIT_HOME_URL || "https://sightaud.com",
+    repoUrl: env.AUDIT_REPO_URL || "https://github.com/Zubair-hussain/Sightline",
+  },
+
   chat: {
     replyTimeLabel: env.REPLY_TIME_LABEL || "within 1 hour",
+    operatorName: (env.OPERATOR_NAME || "Zubair").slice(0, 40),
     onlineWindowMs: 90 * 1000, // admin counts as "online" if seen this recently
     aiPauseAfterHumanMs: 10 * 60 * 1000, // AI stays quiet after Zubair replies
     maxMessageLength: 2000,

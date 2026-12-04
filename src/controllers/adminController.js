@@ -6,7 +6,7 @@ import {
 } from "../lib/auth.js";
 import { clientIp, hit, peek, reset, retryAfter } from "../lib/rateLimit.js";
 import { cleanText, isUuid } from "../lib/sanitize.js";
-import { isValidSubscription, removeSubscription, saveSubscription } from "../lib/push.js";
+import { isValidSubscription, notifyVisitor, removeSubscription, saveSubscription } from "../lib/push.js";
 import {
   addMessage, deleteConversation, getConversation, getMessages, isTyping,
   listConversations, setTyping, touchAdminPresence, updateConversation,
@@ -122,6 +122,8 @@ export const replyHandler = withConversation(async (req, res, meta) => {
     // Zubair is talking — keep the AI out of the way for a while.
     aiPausedUntil: Date.now() + config.chat.aiPauseAfterHumanMs,
   });
+  // If the visitor allowed notifications, tell them even if they have left the page.
+  await notifyVisitor(meta.id, { title: `${config.chat.operatorName} replied`, body: text, url: meta.page });
   res.status(201).json({ success: true, message });
 });
 

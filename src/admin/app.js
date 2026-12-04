@@ -225,6 +225,7 @@
         const meta = node("span", "meta");
         meta.append(node("span", "", timeAgo(c.updatedAt)));
         if (c.unread) meta.append(node("span", "badge", String(c.unread)));
+        else if (c.auditUrl) meta.append(node("span", "tag", "audit"));
         else if (c.handoff) meta.append(node("span", "tag", "wants you"));
         button.append(meta);
 
@@ -267,7 +268,11 @@
 
   function renderThreadHead(c) {
     el.threadTitle.textContent = displayName(c);
-    el.threadSub.textContent = [c.email && c.name ? c.email : "", c.page ? "on " + c.page : ""].filter(Boolean).join(" · ");
+    el.threadSub.textContent = [
+      c.auditUrl ? "Audit request: " + c.auditUrl : c.context === "audit" ? "From the site-audit page" : "",
+      c.email && c.name ? c.email : "",
+      c.page ? "on " + c.page : "",
+    ].filter(Boolean).join(" · ");
     el.aiToggle.checked = Boolean(c.aiEnabled);
   }
 
