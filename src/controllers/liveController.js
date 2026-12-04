@@ -1,8 +1,8 @@
 // Visitor-facing live chat API (used by the website widget).
 import config from "../config.js";
 import { signVisitorToken } from "../lib/auth.js";
-import { cleanLine, cleanText, isEmail } from "../lib/sanitize.js";
-import { notifyAdmin } from "../lib/push.js";
+import { cleanContext, cleanLine, cleanText, isEmail } from "../lib/sanitize.js";
+import { isValidSubscription, notifyAdmin, pushPublicInfo, saveVisitorSubscription } from "../lib/push.js";
 import { hit } from "../lib/rateLimit.js";
 import { sendLiveChatAlert } from "../handlers/emailService.js";
 import { generateReply } from "../engine/agent.js";
@@ -30,9 +30,15 @@ const handleVisitorMessage = async (req, meta, text) => {
   // The AI steps aside while Zubair is actively replying in this conversation.
   let aiActive = meta.aiEnabled && Date.now() > (meta.aiPausedUntil || 0);
   let handoff = false;
+  let auditUrl = "";
 
   if (aiActive) {
-    const result = await generateReply(text, { lastIntent: meta.lastIntent, adminOnline: status.online });
+    const result = await generateReply(text, {
+      lastIntent: meta.lastIntent,
+      adminOnline: status.online,
+      context: meta.context,
+      auditUrl: meta.auditUrl,
+    });
     if (result.handoff) {
       // "Talk to Zubair" → switch this conversation straight to the human.
       // The widget shows Zubair's greeting; the AI stays out of the thread.
@@ -40,7 +46,14 @@ const handleVisitorMessage = async (req, meta, text) => {
       aiActive = false;
       await updateConversation(meta.id, { aiEnabled: false, handoff: true, lastIntent: result.intent });
     } else {
-      created.push(await addMessage(meta.id, "ai", result.reply, { lastIntent: result.intent }));
+      auditUrl = result.auditUrl || "";
+      created.push(
+        await addMessage(meta.id, "ai", result.reply, {
+          lastIntent: result.intent,
+          // An audit request is flagged for Zubair even though the AI keeps answering.
+          ...(auditUrl ? { auditUrl, handoff: true } : {}),
+        })
+      );
     }
   }
 
@@ -48,7 +61,7 @@ const handleVisitorMessage = async (req, meta, text) => {
   // moment the response is sent, which would silently drop the notification.
   const who = meta.name || meta.email || "Website visitor";
   const push = await notifyAdmin({
-    title: handoff ? `🙋 ${who} wants to talk to you` : `💬 ${who}`,
+    title: auditUrl ? `🔎 Audit request: ${auditUrl}` : handoff ? `🙋 ${who} wants to talk to you` : `💬 ${who}`,
     body: text,
     conversationId: meta.id,
   });
@@ -82,7 +95,7 @@ const applyAgent = async (meta, agent) => {
 export const statusHandler = async (_req, res, next) => {
   try {
     res.setHeader("Cache-Control", "public, max-age=15");
-    res.json({ success: true, status: await getStatus() });
+    res.json({ success: true, status: await getStatus(), push: pushPublicInfo() });
   } catch (err) {
     next(err);
   }
@@ -94,7 +107,10 @@ export const startConversationHandler = async (req, res, next) => {
     const text = readText(req);
     if (!text) return res.status(400).json({ success: false, error: "Message is required." });
 
-    const fresh = await createConversation({ page: cleanLine(req.body?.page, 200) });
+    const fresh = await createConversation({
+      page: cleanLine(req.body?.page, 200),
+      context: cleanContext(req.body?.context),
+    });
     const meta = await applyAgent(fresh, req.body?.agent);
     const { created, status, aiActive, handoff } = await handleVisitorMessage(req, meta, text);
 
@@ -151,6 +167,7 @@ export const pollMessagesHandler = async (req, res, next) => {
       typing,
       aiActive: meta.aiEnabled && Date.now() > (meta.aiPausedUntil || 0),
       identified: Boolean(meta.email),
+      push: pushPublicInfo(),
     });
   } catch (err) {
     next(err);
@@ -205,6 +222,23 @@ export const agentHandler = async (req, res, next) => {
       });
     }
     res.json({ success: true, agent, status: await getStatus() });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// POST /api/live/push/subscribe  { subscription } — "notify me when Zubair replies".
+export const visitorPushSubscribeHandler = async (req, res, next) => {
+  try {
+    if (!config.push.enabled) return res.status(503).json({ success: false, error: "Notifications are not available." });
+    const subscription = req.body?.subscription;
+    if (!isValidSubscription(subscription)) {
+      return res.status(400).json({ success: false, error: "Invalid push subscription." });
+    }
+    const meta = await getConversation(req.conversationId);
+    if (!meta) return notFound(res);
+    await saveVisitorSubscription(meta.id, subscription, config.chat.conversationTtlSeconds);
+    res.status(201).json({ success: true });
   } catch (err) {
     next(err);
   }
