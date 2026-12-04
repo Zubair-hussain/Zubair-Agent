@@ -1,6 +1,8 @@
-// Web Push notifications for the admin inbox. Zubair's browser subscribes after
-// he logs in and clicks "Allow notifications"; from then on new visitor
-// messages reach him even when the inbox tab is closed.
+// Web Push notifications, in both directions:
+//   • Admin: Zubair's browser subscribes after he logs in and clicks "Allow", so new
+//     visitor messages reach him even when the inbox tab is closed.
+//   • Visitor: after a visitor allows notifications in the chat, Zubair's reply is
+//     pushed to their browser, even if they have left the page.
 import crypto from "node:crypto";
 import webpush from "web-push";
 import config from "../config.js";
@@ -54,23 +56,25 @@ export const removeSubscription = async (endpoint) => {
   if (typeof endpoint === "string") await store.hdel(SUBS_KEY, idFor(endpoint));
 };
 
-/** Send a notification to every registered admin device. Never throws. */
-export const notifyAdmin = async ({ title, body, conversationId }) => {
+const visitorKey = (conversationId) => `vpush:${conversationId}`;
+const MAX_VISITOR_SUBSCRIPTIONS = 3;
+
+/** What a browser needs to subscribe. The public key is public by design. */
+export const pushPublicInfo = () => ({ enabled: config.push.enabled, publicKey: config.push.publicKey });
+
+/** Send one payload to every subscription in a hash. Never throws. */
+const deliver = async (hashKey, payload, options) => {
   if (!config.push.enabled) return { sent: 0 };
   try {
-    const subs = await store.hgetall(SUBS_KEY);
-    const payload = JSON.stringify({
-      title: String(title).slice(0, 80),
-      body: String(body).slice(0, 160),
-      conversationId,
-    });
+    const subs = await store.hgetall(hashKey);
+    const body = JSON.stringify(payload);
     const results = await Promise.allSettled(
       Object.entries(subs).map(async ([id, raw]) => {
         try {
-          await webpush.sendNotification(JSON.parse(raw), payload, { TTL: 3600, urgency: "high", timeout: 5000 });
+          await webpush.sendNotification(JSON.parse(raw), body, { timeout: 5000, ...options });
         } catch (err) {
           // 404/410 = the browser unsubscribed; forget the dead subscription.
-          if (err?.statusCode === 404 || err?.statusCode === 410) await store.hdel(SUBS_KEY, id);
+          if (err?.statusCode === 404 || err?.statusCode === 410) await store.hdel(hashKey, id);
           throw err;
         }
       })
@@ -80,3 +84,31 @@ export const notifyAdmin = async ({ title, body, conversationId }) => {
     return { sent: 0 };
   }
 };
+
+/** Send a notification to every registered admin device. Never throws. */
+export const notifyAdmin = ({ title, body, conversationId }) =>
+  deliver(
+    SUBS_KEY,
+    { title: String(title).slice(0, 80), body: String(body).slice(0, 160), conversationId },
+    { TTL: 3600, urgency: "high" }
+  );
+
+/** Remember a visitor's browser so Zubair's replies can reach them later. */
+export const saveVisitorSubscription = async (conversationId, sub, ttlSeconds) => {
+  const key = visitorKey(conversationId);
+  if ((await store.hlen(key)) >= MAX_VISITOR_SUBSCRIPTIONS) {
+    const [oldest] = Object.keys(await store.hgetall(key));
+    if (oldest) await store.hdel(key, oldest);
+  }
+  const clean = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } };
+  await store.hset(key, idFor(sub.endpoint), JSON.stringify(clean));
+  await store.expire(key, ttlSeconds);
+};
+
+/** Tell a visitor their reply has arrived. `url` is a path on their own site. */
+export const notifyVisitor = (conversationId, { title, body, url }) =>
+  deliver(
+    visitorKey(conversationId),
+    { title: String(title).slice(0, 80), body: String(body).slice(0, 160), url: typeof url === "string" && url.startsWith("/") && !url.startsWith("//") ? url.slice(0, 200) : "/" },
+    { TTL: 24 * 3600, urgency: "normal" }
+  );
