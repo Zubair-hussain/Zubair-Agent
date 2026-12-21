@@ -321,6 +321,36 @@ test("audit site (sightaud.com): audit greeting, Sightline answers, address capt
   assert.equal(list.data.conversations.find((c) => c.id === odd.data.conversationId).context, "");
 });
 
+test("audit site: newer Sightline features get their own answers, not a neighbour's", async () => {
+  // Called directly: one chat may only send 12 messages a minute, and this asks 15 questions.
+  const { auditReply } = await import("../src/engine/audit.js");
+  const ask = async (text) => auditReply(text, {}).reply;
+
+  // [question, what the answer must contain, what it must not contain]
+  const cases = [
+    ["is there an npm package?", /npx @zubair-hussain\/sightline/, /desktop app runs every audit/],
+    ["how do I install with npx", /@zubair-hussain\/sightline/, /download buttons/],
+    ["what is the unused code finder", /unused \.\/src/, /^Memory-leak/],
+    ["can you check for AI slop content?", /AI slop check/, /free, open-source tool that checks/],
+    ["check my open graph tags", /sightaud\.com\/tools\/og-checker/, /I'm not sure/],
+    ["does it detect the wordpress theme?", /WordPress theme/, /I'm not sure/],
+    ["linkedin preview", /LinkedIn/, /I'm not sure/],
+    ["do you have a sitemap generator", /sightaud\.com\/tools\/sitemap-generator/, /hreflang audit/],
+    ["weekly report email", /sightaud\.com\/weekly-report/, /export as PDF/],
+    ["how do I report a problem", /docs\/ISSUES\.md/, /export as PDF/],
+    ["what's new?", /1\.1\.2/, /I'm not sure/],
+    ["how many MCP tools are there", /14 tools/, /Free tools on/],
+    ["mcp setup for cursor", /--package=@zubair-hussain\/sightline sightline-mcp/, /^$/],
+    ["what is ranking intelligence", /tools\/ranking-intelligence/, /hreflang audit/],
+    ["what free tools do you have", /tools\/og-checker[\s\S]*weekly-report/, /fair-use/],
+  ];
+  for (const [question, must, mustNot] of cases) {
+    const reply = await ask(question);
+    assert.match(reply, must, question);
+    assert.doesNotMatch(reply, mustNot, question);
+  }
+});
+
 test("the portfolio and every non-audit site are completely unaffected by audit mode", async () => {
   const site = { Origin: "https://zubairhussain.xyz" };
   const auditWords = /Sightline|sightaud|How can we audit/i;
