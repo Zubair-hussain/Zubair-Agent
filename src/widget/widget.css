@@ -188,3 +188,14 @@
 .zcw-foot .zcw-dot { box-shadow: none; }
 .zcw-foot a { color: var(--zcw-muted); text-decoration: none; }
 .zcw-foot a:hover { text-decoration: underline; }
+
+/* Text styles are inherited even through a shadow root, so they are set here. */
+.zcw { letter-spacing: normal; text-align: left; text-transform: none; word-spacing: normal; }
+/* The AI bubble takes its tint from the chosen colour. */
+.zcw { --zcw-ai: color-mix(in srgb, var(--zcw-primary) 9%, #fff); --zcw-ai-text: #111827; }
+.zcw[data-mode="dark"] { --zcw-ai: color-mix(in srgb, var(--zcw-primary) 30%, #16171a); --zcw-ai-text: #f3f4f6; }
+.zcw-bubble code { display: inline-block; max-width: 100%; margin: 3px 0; padding: 3px 7px; border-radius: 6px; background: #111827; color: #f9fafb; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.zcw-head { padding: 14px 16px 16px; }
+.zcw-title { margin-top: 10px; line-height: 1.25; }
+
+.zcw-body, .zcw-compose textarea { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--zcw-primary) 55%, transparent) transparent; }

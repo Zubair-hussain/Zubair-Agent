@@ -83,10 +83,11 @@
   function clock(ms) { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
 
   // Safe rich text: **bold**, http(s) links, emails. Built from text nodes only.
-  var RICH = /(\*\*[^*\n]+\*\*|https?:\/\/[^\s<>"')]+|[\w.+-]+@[\w-]+\.[\w.-]+)/g;
+  var RICH = /(`[^`\n]+`|\*\*[^*\n]+\*\*|https?:\/\/[^\s<>"')]+|[\w.+-]+@[\w-]+\.[\w.-]+)/g;
   function rich(target, text) {
     text.split(RICH).forEach(function (part) {
       if (!part) return;
+      if (/^`[^`]+`$/.test(part)) { target.appendChild(h("code", "", part.slice(1, -1))); return; }
       if (/^\*\*.+\*\*$/.test(part)) return target.appendChild(h("strong", "", part.slice(2, -2)));
       if (/^https?:\/\//.test(part)) {
         var href = part.replace(/[.,;:!?]+$/, "");
@@ -485,8 +486,14 @@
   // ── Mount (stylesheet comes from the same server as this script) ────────
   function mount() {
     var css = h("link"); css.rel = "stylesheet"; css.href = API + "/widget/widget.css";
-    document.head.appendChild(css);
-    document.body.appendChild(root);
+    // A shadow root keeps the host page's styles (section, header, button...) out.
+    var host = h("div");
+    var shadow = host.attachShadow({ mode: "open" });
+    root.style.visibility = "hidden"; // no flash of unstyled chat
+    css.onload = css.onerror = function () { root.style.visibility = ""; };
+    shadow.appendChild(css);
+    shadow.appendChild(root);
+    document.body.appendChild(host);
     setStatus({ online: false, replyTime: "within 1 hour" });
     paintAgent();
     if (token) poll();
