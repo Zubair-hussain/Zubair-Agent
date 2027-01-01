@@ -32,7 +32,7 @@ export const isUuid = (value) => typeof value === "string" && UUID_RE.test(value
 
 // Which kind of page the chat widget is open on. Only these values are accepted;
 // anything else is stored as "" so a visitor can't inject arbitrary labels.
-const CONTEXTS = new Set(["audit", "general"]);
+const CONTEXTS = new Set(["audit", "fenvyr", "general"]);
 export const cleanContext = (value) => {
   const c = cleanLine(value, 24).toLowerCase();
   return CONTEXTS.has(c) ? c : "";
