@@ -19,7 +19,8 @@ const passwordHash = env.ADMIN_PASSWORD_HASH || "";
 
 // "*" is never honoured in production: an open CORS policy would let any site
 // drive the chat API from a visitor's browser.
-const rawOrigins = list(env.ALLOWED_ORIGINS).filter((o) => o !== "*");
+// The Fenvyr website (GitHub Pages) carries the chat, so it is always allowed.
+const rawOrigins = ["https://zubair-hussain.github.io", ...list(env.ALLOWED_ORIGINS).filter((o) => o !== "*")];
 const devOrigins = ["http://localhost:3000", "http://127.0.0.1:3000"];
 
 export const config = {

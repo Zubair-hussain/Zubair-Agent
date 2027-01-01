@@ -1,5 +1,6 @@
 // Turns a visitor message into the AI's reply. Pure and synchronous apart from
 // the optional live web search, so it is trivial to test.
+import { fenvyrReply } from "./fenvyr.js";
 import config from "../config.js";
 import { KB } from "../knowledge/kb.js";
 import { analyze } from "./intentEngine.js";
@@ -29,6 +30,9 @@ export const generateReply = async (message, context = {}) => {
   if (intent === "handoff") {
     return { intent, reply: handoffReply(Boolean(context.adminOnline)), handoff: true };
   }
+
+  // The chat on the Fenvyr website.
+  if (context.context === "fenvyr") return { intent: "fenvyr", reply: fenvyrReply(message), handoff: false };
 
   // The website-audit chat (sightaud.com). Nothing else ever takes this branch.
   if (context.context === "audit") {

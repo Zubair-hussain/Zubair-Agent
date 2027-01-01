@@ -16,7 +16,7 @@
  *   data-title     header title             (default "Hi there 👋")
  *   data-avatar    https URL of the operator's photo
  *   data-quick     quick replies, separated by "|"
- *   data-context   audit | general. "audit" is for a website-audit tool: it opens with
+ *   data-context   audit | fenvyr | general. "audit" is for a website-audit tool: it opens with
  *                  "How can we audit your website?" and answers questions about the tool.
  *                  Automatic on sightaud.com; every other site stays "general" unless
  *                  you set it.
@@ -41,11 +41,13 @@
   var FULLNAME = (cfg.fullname || NAME).slice(0, 60);
   var CONTEXT = (function () {
     var c = String(cfg.context || "").toLowerCase();
-    if (c === "audit" || c === "general") return c;
+    if (c === "audit" || c === "general" || c === "fenvyr") return c;
     return /(^|\.)sightaud\.com$/i.test(location.hostname) ? "audit" : "general";
   })();
   var DEFAULT_QUICK = CONTEXT === "audit"
     ? "Audit my website|What does it check?|Is it free?|Download the app"
+    : CONTEXT === "fenvyr"
+    ? "What is Fenvyr?|How do I install it?|Is it free?"
     : "What do you offer?|Pricing|Book a call";
   var QUICK = (cfg.quick || DEFAULT_QUICK).split("|").map(function (q) { return q.trim().slice(0, 40); }).filter(Boolean).slice(0, 5);
   var COLORS = ["blue", "indigo", "violet", "pink", "crimson", "orange", "amber", "emerald", "teal", "slate", "black"];
@@ -191,6 +193,8 @@
   // ── State & rendering ───────────────────────────────────────────────────
   var GREETING = String(cfg.greeting || "").slice(0, 300) || (CONTEXT === "audit"
     ? "Hi! 👋 How can we audit your website? Paste your site address and I'll point you to the free audit, or tell me what you'd like checked: SEO, speed, security, accessibility or broken links."
+    : CONTEXT === "fenvyr"
+    ? "Hi! 👋 Ask me about Fenvyr: installing it, its commands or the documentation."
     : "Hi! 👋 I'm the AI assistant. Ask me anything — or tap \"Talk to " + NAME + "\" and " + NAME + " will join this chat.");
   var messages = [{ author: "ai", text: GREETING, at: Date.now(), welcome: true }];
   var open = false, sending = false, typing = false, unread = 0, status = null, askEmail = false, askNotify = false;
